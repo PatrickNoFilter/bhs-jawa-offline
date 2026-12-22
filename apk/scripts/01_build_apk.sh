@@ -4,8 +4,8 @@
 # Pola disalin dari katolik-digital-offline/apk/scripts/01_build_apk.sh
 set -euo pipefail
 
-VERSION_CODE=9
-VERSION_NAME="1.8"
+VERSION_CODE=11
+VERSION_NAME="2.0"
 APK_NAME="BasaJawa-Offline-v${VERSION_NAME}.apk"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -74,7 +74,7 @@ $QEMU "$BT/aapt2" compile --dir "$APP/res" -o "$TMP/res.zip"
 $QEMU "$BT/aapt2" link -o "$TMP/base.apk" -I "$PLAT" \
     --manifest "$APP/AndroidManifest.xml" \
     -R "$TMP/res.zip" \
-    --min-sdk-version 24 --target-sdk-version 35 \
+    --min-sdk-version 24 --target-sdk-version 36 \
     --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
     --auto-add-overlay
 

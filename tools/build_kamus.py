@@ -76,6 +76,9 @@ def load_csv_id_jv(path):
         for r in csv.DictReader(f):
             kata = (r.get("Indonesia") or "").strip()
             arti = (r.get("Javanese") or "").strip()
+            # buang artefak OCR penanda halaman: "\n--- 67 ---" + fragmen "[diur...]"
+            arti = re.sub(r"\s*---\s*\d+\s*---\s*", " ", arti)
+            arti = re.sub(r"\[[^\]]*\.\.\.\]", "", arti).strip(" ;")
             if not kata or not arti:
                 continue
             key = (kata.lower(), arti)
@@ -103,6 +106,9 @@ def load_kaikki_jv_en(path):
             for s in o.get("senses", []):
                 for g in s.get("glosses", []):
                     g = g.strip()
+                    # gloss romanisasi aksara Jawa bukan arti — buang (audit 2026-12-22)
+                    if g.lower().startswith("romanization of"):
+                        continue
                     if g and g not in glosses:
                         glosses.append(g)
             if not word or not glosses:
@@ -290,8 +296,7 @@ def extract_kaikki(gloss):
             levels.add("krama")
         if "ngoko" in ml:
             levels.add("ngoko")
-    if not levels:
-        levels.add("ngoko")
+    # tanpa penanda: kosong dulu, diisi pewarisan jvmap di classify_all
     return levels
 
 
@@ -445,6 +450,77 @@ def load_kbji_snapshot(data_dir):
     return rows
 
 
+def load_kbji_preserved():
+    """Entri KAMUS_KBJI dari kamus_data.js yg sudah ada -> [[kata, arti, info, lv]].
+    Dipakai hanya bila data/kbji_raw.jsonl absen (clone tanpa file 113MB itu)."""
+    if not os.path.exists(OUT):
+        return []
+    try:
+        src = open(OUT, encoding="utf-8").read()
+        i = src.find("{", src.find(MARKER_KBJI))
+        if i < 0:
+            return []
+        buckets, _ = json.JSONDecoder().raw_decode(src[i:])
+        rows = []
+        for v in buckets.values():
+            for e in v:
+                if isinstance(e, list) and len(e) >= 4:
+                    rows.append([e[0], e[1], e[2], e[3]])
+        return rows
+    except Exception as ex:
+        print(f"  PERINGATAN: gagal membaca KBJI lama: {ex}")
+        return []
+
+
+def load_overrides():
+    p = os.path.join(DATA, "kamus_overrides.json")
+    if not os.path.exists(p):
+        return {}
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def apply_overrides(rows, ov, section):
+    """rows: entri 6-elemen [kata, arti, info, lv, nk, na] hasil classify.
+    Terapkan replace_<section> + add_<section> dari kamus_overrides.json."""
+    repl = ov.get(f"replace_{section}") or {}
+    done = set()
+    for r in rows:
+        k = r[0].lower()
+        if k in repl and k not in done:
+            r[1] = repl[k]
+            r[5] = norm_py(r[1])
+            done.add(k)
+    existing = {(r[0].lower(), r[1]) for r in rows}
+    added = 0
+    for kata, arti, lv in ov.get(f"add_{section}") or []:
+        if (kata.lower(), arti) in existing:
+            continue
+        rows.append([kata, arti, "", lv, norm_py(kata), norm_py(arti)])
+        added += 1
+    if repl or added:
+        print(f"  overrides {section}: {len(done)} gloss diganti, {added} entri ditambah")
+    return rows
+
+
+def apply_padanan_overrides(pairs, ov):
+    drop = set(x.lower() for x in ov.get("padanan_drop") or [])
+    pairs = [p for p in pairs if p[0].lower() not in drop]
+    by = {p[0].lower(): p for p in pairs}
+    for ng, (kr, ing) in (ov.get("padanan_set") or {}).items():
+        if ng.lower() in by:
+            by[ng.lower()][1] = kr
+            by[ng.lower()][2] = ing
+        else:
+            row = [ng, kr, ing]
+            pairs.append(row)
+            by[ng.lower()] = row
+    pairs.sort(key=lambda p: p[0].lower())
+    print(f"  overrides padanan: {len(drop)} baris geser dibuang/digabung, "
+          f"hasil {len(pairs)} pasangan")
+    return pairs
+
+
 def classify_all(id_jv, jv_en, jv_jv, extra_jvmap=None):
     """Beri level tiap entri. Returns (out_id, out_en, out_jv, out_kbji, lvl_dist).
     Format SERAGAM 4 elemen: [kata, arti(strip), info, lvstr]."""
@@ -466,15 +542,38 @@ def classify_all(id_jv, jv_en, jv_jv, extra_jvmap=None):
         lv = extract_kaikki(arti)
         feed(kata, lv)
         out_en.append([kata, arti, pos, _lvl_str(lv)])
-    for head, defi in load_kbji_snapshot(DATA):
-        lv, _ = extract_kbji(head, defi)
-        feed(head, lv)
+    snap = load_kbji_snapshot(DATA)
+    preserved_kbji = []
+    if snap:
+        for head, defi in snap:
+            lv, _ = extract_kbji(head, defi)
+            feed(head, lv)
+    else:
+        # kbji_raw.jsonl tidak ada di clone ini (113MB, di luar GitHub):
+        # pertahankan entri KBJI dari kamus_data.js yg ada, verbatim + levelnya,
+        # agar rebuild tidak menghapus 55rb entri (audit 2026-12-22).
+        preserved_kbji = load_kbji_preserved()
+        for head, defi, _info, lvstr in preserved_kbji:
+            feed(head, set(x for x in lvstr.split(",") if x))
+        if preserved_kbji:
+            print(f"  kbji_raw.jsonl absen: pertahankan {len(preserved_kbji)} "
+                  f"entri KBJI dari kamus_data.js lama")
     for w, lv in (extra_jvmap or {}).items():
         feed(w, lv)
+    # JV_EN tanpa penanda level: warisi dari peta Jawa, fallback ngoko
+    for r in out_en:
+        if not r[3]:
+            r[3] = _lvl_str(jvmap.get(r[0].lower()) or {"ngoko"})
 
     # pasangan KBJI resmi (dengan level + strip penanda depan)
-    snap = load_kbji_snapshot(DATA)
     out_kbji, seen_kb = [], set()
+    if preserved_kbji:
+        for head, defi, info, lvstr in preserved_kbji:
+            key = (head.lower(), defi)
+            if key in seen_kb:
+                continue
+            seen_kb.add(key)
+            out_kbji.append([head, defi, info, lvstr])
     for head, defi in snap:
         lv, rest = extract_kbji(head, defi)
         key = (head.lower(), rest)
@@ -533,6 +632,27 @@ def main() -> None:
 
     out_id, out_en, out_jv, out_kbji, lvl_dist = classify_all(id_jv, jv_en, jv_jv,
                                                               extra_jvmap=habib_lv)
+    ov = load_overrides()
+    if ov:
+        out_id = apply_overrides(out_id, ov, "id_jv")
+        out_jv = apply_overrides(out_jv, ov, "jv_jv")
+        out_kbji = apply_overrides(out_kbji, ov, "kbji")
+        # urutan makna: gloss yg mengandung frasa ini naik ke depan utk kata tsb
+        for head, frag in (ov.get("kbji_first_gloss_contains") or {}).items():
+            idx = [i for i, r in enumerate(out_kbji)
+                   if r[0].lower() == head.lower() and frag.lower() in r[1].lower()]
+            if idx:
+                out_kbji.insert(0, out_kbji.pop(idx[0]))
+        habib_pairs = apply_padanan_overrides(habib_pairs, ov)
+        lvl_dist = {}
+        for name, rows in (("id_jv", out_id), ("jv_en", out_en), ("jv_jv", out_jv),
+                           ("kbji", out_kbji)):
+            d = {}
+            for r in rows:
+                for lv in r[3].split(","):
+                    if lv:
+                        d[lv] = d.get(lv, 0) + 1
+            lvl_dist[name] = d
     out_kawi = with_norm([[h, d, "", ""] for h, d in kawi_rows])
     buckets_id = to_buckets(out_id)
     buckets_en = to_buckets(out_en)
@@ -607,9 +727,9 @@ def main() -> None:
     n_pad = sum(len(v) for v in pad2.values())
     n_kbji = sum(len(v) for v in kbji2.values())
     n_kawi = sum(len(v) for v in kawi2.values())
-    assert n_id == len(id_jv), f"ID_JV {n_id} != {len(id_jv)}"
-    assert n_en == len(jv_en), f"JV_EN {n_en} != {len(jv_en)}"
-    assert n_jv == len(jv_jv), f"JV_JV {n_jv} != {len(jv_jv)}"
+    assert n_id == len(out_id), f"ID_JV {n_id} != {len(out_id)}"
+    assert n_en == len(out_en), f"JV_EN {n_en} != {len(out_en)}"
+    assert n_jv == len(out_jv), f"JV_JV {n_jv} != {len(out_jv)}"
     assert n_pad == len(habib_pairs), f"PADANAN {n_pad} != {len(habib_pairs)}"
     assert n_kbji == len(out_kbji), f"KBJI {n_kbji} != {len(out_kbji)}"
     assert n_kawi == len(out_kawi), f"KAWI {n_kawi} != {len(out_kawi)}"
