@@ -63,13 +63,13 @@ mapfile -t DEX_CLS < <(find "$TMP/classes" -name '*.class' | sort)
     --output "$TMP/dex" "${DEX_CLS[@]}"
 ls -la "$TMP/dex/classes.dex"
 
-echo "==> 4. aapt2 link --proto-format (targetSdk 36, vc11/2.0)"
+echo "==> 4. aapt2 link --proto-format (targetSdk 36, vc12/2.1)"
 $QEMU "$BT/aapt2" compile --dir "$APP/res" -o "$TMP/res.zip"
 $QEMU "$BT/aapt2" link --proto-format -o "$TMP/base.zip" -I "$PLAT" \
     --manifest "$APP/AndroidManifest.xml" \
     -R "$TMP/res.zip" \
     --min-sdk-version 24 --target-sdk-version 36 \
-    --version-code 11 --version-name 2.0 \
+    --version-code 12 --version-name 2.1 \
     --auto-add-overlay
 
 echo "==> 5. module layout"
@@ -84,16 +84,16 @@ cp "$APP/assets/ensiklopedi_data.js" "$TMP/module/assets/ensiklopedi_data.js" 2>
 ls -la "$TMP/base_module.zip"
 
 echo "==> 6. bundletool build-bundle + jarsigner (upload key)"
-rm -f "$DIST/BasaJawa-Offline-v2.0.aab"
+rm -f "$DIST/BasaJawa-Offline-v2.1.aab"
 java -jar "$BUNDLETOOL" build-bundle \
     --modules="$TMP/base_module.zip" \
-    --output="$DIST/BasaJawa-Offline-v2.0.aab"
+    --output="$DIST/BasaJawa-Offline-v2.1.aab"
 jarsigner -keystore "$KS" -storepass basajawa123 -keypass basajawa123 \
-    "$DIST/BasaJawa-Offline-v2.0.aab" basajawa
-jarsigner -verify "$DIST/BasaJawa-Offline-v2.0.aab" | head -3
+    "$DIST/BasaJawa-Offline-v2.1.aab" basajawa
+jarsigner -verify "$DIST/BasaJawa-Offline-v2.1.aab" | head -3
 
 echo "==> 7. verify"
-java -jar "$BUNDLETOOL" validate --bundle="$DIST/BasaJawa-Offline-v2.0.aab"
-java -jar "$BUNDLETOOL" dump manifest --bundle="$DIST/BasaJawa-Offline-v2.0.aab" | grep -E "versionCode|versionName|targetSdk|minSdk|package=" | head -8
-ls -la "$DIST/BasaJawa-Offline-v2.0.aab"
+java -jar "$BUNDLETOOL" validate --bundle="$DIST/BasaJawa-Offline-v2.1.aab"
+java -jar "$BUNDLETOOL" dump manifest --bundle="$DIST/BasaJawa-Offline-v2.1.aab" | grep -E "versionCode|versionName|targetSdk|minSdk|package=" | head -8
+ls -la "$DIST/BasaJawa-Offline-v2.1.aab"
 echo "AAB_BUILD_OK"

@@ -4,8 +4,8 @@
 # Pola disalin dari katolik-digital-offline/apk/scripts/01_build_apk.sh
 set -euo pipefail
 
-VERSION_CODE=11
-VERSION_NAME="2.0"
+VERSION_CODE=12
+VERSION_NAME="2.1"
 APK_NAME="BasaJawa-Offline-v${VERSION_NAME}.apk"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

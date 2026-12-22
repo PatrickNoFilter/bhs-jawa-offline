@@ -193,8 +193,8 @@ const KAMUS_KAWI = {"a":[["abet-abet","batoer wadon (ing patapan).","","","abet-
 <!-- KAMUS-DATA-END -->
 <script>
 "use strict";
-/* Basa Jawa Offline v2.0 — UI kamus. Data dari kamus_data.js (dibangkitkan tools/). */
-var APP_VERSION = "2.0";
+/* Basa Jawa Offline v2.1 — UI kamus. Data dari kamus_data.js (dibangkitkan tools/). */
+var APP_VERSION = "2.1";
 /* Cek update: GitHub Release terbaru repo ini. Kamus tetap offline;
    jaringan hanya dipakai sekali saat aplikasi dibuka, gagal = diam.
    Rilis baru WAJIB: tag vX.Y + aset APK BasaJawa-Offline-vX.Y.apk,
@@ -291,22 +291,36 @@ function buildIndex() {
 /* ---------- cari ---------- */
 /* ---------- cari terpadu: 4 kamus sekaligus, hasil berkelompok ---------- */
 var SEC_INIT = 30, SEC_MORE = 100;
+/* Skor relevansi: makin kecil makin atas.
+   0 kata persis sama · 1 arti utama persis query (cth. sikil -> kaki:
+   gloss "1 sikil, sikilan; ...") · 2 awalan kata/arti · 3 kata utuh di
+   arti · 4 substring. Seri -> urutan kamus asli. */
+function glossPrimary(na, q) {
+  var g = na.replace(/^\d+[.)]?\s*/, "");        // buang nomor makna "1 "
+  if (g === q || g.indexOf(q + ",") === 0 || g.indexOf(q + ";") === 0 ||
+      g.indexOf(q + " ") === 0 || g.indexOf(q + ".") === 0) return true;
+  var first = g.split(/[;,]/)[0].trim();          // segmen arti pertama
+  return first === q;
+}
+function rankScore(e, q, reverse) {
+  var head = reverse ? e.na : e.nk, gloss = reverse ? e.nk : e.na;
+  if (head === q) return 0;
+  if (glossPrimary(gloss, q)) return 1;
+  if (head.indexOf(q) === 0) return 2;
+  if ((" " + gloss).indexOf(" " + q) !== -1) return 3;
+  if (head.indexOf(q) !== -1 || gloss.indexOf(q) !== -1) return 4;
+  return -1;
+}
 function rankPool(pool, q, reverse) {
-  var rank1 = [], rank2 = [], rank3 = [], i, e;
+  var scored = [], i, e, sc;
   for (i = 0; i < pool.length; i++) {
     e = pool[i];
     if (FILTER && e.lv.indexOf(FILTER) === -1) continue;   // filter tingkat tutur
-    if (reverse) {
-      if (e.na.indexOf(q) === 0 || (" " + e.na).indexOf(" " + q) !== -1) rank1.push(e);
-      else if (e.na.indexOf(q) !== -1) rank2.push(e);
-      else if (e.nk.indexOf(q) !== -1) rank3.push(e);
-    } else {
-      if (e.nk.indexOf(q) === 0) rank1.push(e);
-      else if (e.nk.indexOf(q) !== -1) rank2.push(e);
-      else if (e.na.indexOf(q) !== -1) rank3.push(e);
-    }
+    sc = rankScore(e, q, reverse);
+    if (sc >= 0) scored.push({ e: e, sc: sc, i: i });
   }
-  return rank1.concat(rank2, rank3);
+  scored.sort(function (x, y) { return (x.sc - y.sc) || (x.i - y.i); });
+  return scored.map(function (x) { return x.e; });
 }
 function searchAll(q) {
   q = norm(q.trim());
